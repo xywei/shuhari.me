@@ -1,0 +1,580 @@
+import { PythonCodeBlock, TransformPayoff } from '@/components/post/code-block'
+import {
+  EngineComparisonSvg,
+  KeyNumbersLedger,
+  LiveTelemetrySvg,
+  TransformPipelineSvg,
+  W7A8LaneSvg,
+} from './sub-10ms-transformer-cloudflare-free-plan/figures'
+
+export const meta = {
+  slug: 'sub-10ms-transformer-cloudflare-free-plan',
+  title: 'Sub-10ms Transformer Inference on Cloudflare’s Free Plan',
+  date: '2026-12-21',
+  description:
+    'Writing a 22.7M-parameter FinBERT classifier as short Python kernels in Loopty and transforming them step by step into an 11.5 KiB WebAssembly binary.',
+  tags: ['loopty', 'webassembly', 'compilers', 'ml'],
+  social: {
+    headline: '6–10 ms FinBERT on Cloudflare’s Free Plan.',
+    subhead: 'Plain Python kernels, 6 checked Loopty transforms, and an 11.5 KiB WebAssembly binary.',
+    art: 'src/posts/sub-10ms-transformer-cloudflare-free-plan/share-art.png',
+  },
+  aiDisclosure:
+    'The TapePulse kernels, evolutionary schedule search over Loopty’s transform space, and the initial draft and figures for this post were developed with an AI coding agent. Every compiler obligation was discharged statically by ISL (711 obligations, 0 refuted), every numerical claim was verified against PyTorch/NumPy references, and all latency figures come from live wrangler tail telemetry on the deployed Worker.',
+}
+
+Cloudflare’s Workers Free Plan leaves almost no room for a conventional ML runtime. Every request is capped at `10 ms` of CPU time, `128 MiB` of isolate memory, and a `3 MiB` gzipped Worker bundle. Static assets are free up to `25 MiB` per file, and dynamic `WebAssembly.compile` is disabled in `workerd`. General-purpose Wasm ML stacks do not miss by a few percent here: most exceed the bundle or memory ceiling before running a single transformer block.
+
+<KeyNumbersLedger />
+
+[TapePulse](https://github.com/xywei/tape-pulse) (MIT, [live demo](https://tape-pulse.cf-worker-bench.workers.dev)) runs a 22.7M-parameter financial headline sentiment classifier — a distilled 6-layer `MiniLM-L6` FinBERT — completely inside those Free Plan limits, with a 1-minute RSS ingestor backed by D1 and a stateless `POST /api/score` endpoint.
+
+What makes this interesting is not hand-tuned assembly. Every operation in the model starts as a short, plain-Python function written in [Loopty](https://github.com/xywei/loopty) — runnable directly on NumPy as its own reference oracle — and reaches `11.49 KiB` and `<= 10 ms` through six formally checked compiler transforms.
+
+## Why shipping a runtime misses the Free Plan
+
+Before compiling the classifier, we benchmarked five Wasm inference stacks on identical `Q8_0` weights (`Stories-15M`, 6 layers) in Node v24 V8 and on live Cloudflare Workers via `wrangler tail`, alongside the live TapePulse build. Shipping an interpreter or generic operator library costs megabytes of bytecode and hundreds of megabytes of allocator headroom.
+
+<Figure
+  caption="Figure 1. Ahead-of-time compilation eliminates the multi-megabyte runtime tax. Loopty’s compiled 22.7M-parameter FinBERT binary uses 0.89% of the Worker bundle cap (27.49 KiB total upload) and 17.7% of the 128 MiB isolate RAM cap."
+>
+  <EngineComparisonSvg />
+</Figure>
+
+<div className="my-6 overflow-x-auto rounded-xl border bg-card shadow-[var(--shadow-card)]">
+  <table className="!my-0 !table w-full border-collapse text-left text-sm">
+    <thead>
+      <tr className="bg-secondary/50 text-foreground">
+        <th className="px-4 py-3 font-semibold">Engine</th>
+        <th className="px-4 py-3 font-semibold">Wasm (gz)</th>
+        <th className="px-4 py-3 font-semibold">Cold start</th>
+        <th className="px-4 py-3 font-semibold">Memory</th>
+        <th className="px-4 py-3 font-semibold">Measured speed</th>
+        <th className="px-4 py-3 font-semibold">CF Free?</th>
+      </tr>
+    </thead>
+    <tbody className="divide-y text-xs tabular-nums">
+      <tr style={{ backgroundColor: 'var(--viz-teal-bg)' }}>
+        <td className="px-4 py-3 text-sm font-semibold text-foreground">
+          Loopty Wasm (Relaxed SIMD)
+        </td>
+        <td className="px-4 py-3 font-semibold" style={{ color: 'var(--viz-teal-text)' }}>
+          4.5–11.5 KiB
+        </td>
+        <td className="px-4 py-3 font-semibold" style={{ color: 'var(--viz-teal-text)' }}>
+          0.4–0.9 ms
+        </td>
+        <td className="px-4 py-3 font-semibold" style={{ color: 'var(--viz-teal-text)' }}>
+          22.7–30.3 MiB
+        </td>
+        <td className="px-4 py-3 text-foreground">
+          <strong>6–10 ms</strong> 6L FinBERT (<code>T=19..25</code>); 1,250–1,538 tok/s edge
+        </td>
+        <td className="px-4 py-3">
+          <span
+            className="inline-flex rounded-full px-2.5 py-0.5 font-semibold"
+            style={{ backgroundColor: 'var(--viz-teal-bg)', color: 'var(--viz-teal-text)' }}
+          >
+            Yes · 0.89%
+          </span>
+        </td>
+      </tr>
+      <tr>
+        <td className="px-4 py-3 text-sm text-foreground">HuggingFace Candle (Rust Wasm)</td>
+        <td className="px-4 py-3 text-foreground">301 KiB</td>
+        <td className="px-4 py-3 text-foreground">3.9 ms</td>
+        <td className="px-4 py-3 text-foreground">93.2 MiB</td>
+        <td className="px-4 py-3 text-muted-foreground">500 tok/s edge (2.5–3.1× slower)</td>
+        <td className="px-4 py-3">
+          <span
+            className="inline-flex rounded-full px-2.5 py-0.5 font-semibold"
+            style={{ backgroundColor: 'var(--viz-amber-bg)', color: 'var(--viz-amber-text)' }}
+          >
+            15M only
+          </span>
+        </td>
+      </tr>
+      <tr>
+        <td className="px-4 py-3 text-sm text-foreground">
+          <code>llama2.c</code> (<code>runq.c</code> SIMD128)
+        </td>
+        <td className="px-4 py-3 text-foreground">3.7 KiB</td>
+        <td className="px-4 py-3 text-foreground">0.8 ms</td>
+        <td className="px-4 py-3 text-foreground">28.4 MiB</td>
+        <td className="px-4 py-3 text-muted-foreground">533 tok/s edge (2.3–2.9× slower)</td>
+        <td className="px-4 py-3">
+          <span
+            className="inline-flex rounded-full px-2.5 py-0.5 font-semibold"
+            style={{ backgroundColor: 'var(--viz-amber-bg)', color: 'var(--viz-amber-text)' }}
+          >
+            Decoder only
+          </span>
+        </td>
+      </tr>
+      <tr>
+        <td className="px-4 py-3 text-sm text-foreground">
+          <code>@wllama/wllama</code> (<code>llama.cpp</code>)
+        </td>
+        <td className="px-4 py-3 font-semibold" style={{ color: 'var(--viz-rose-text)' }}>
+          2.97 MiB
+        </td>
+        <td className="px-4 py-3 text-foreground">653 ms</td>
+        <td className="px-4 py-3 font-semibold" style={{ color: 'var(--viz-rose-text)' }}>
+          368 MiB RSS
+        </td>
+        <td className="px-4 py-3 text-muted-foreground">98.7 tok/s V8 (4.0× slower)</td>
+        <td className="px-4 py-3">
+          <span
+            className="inline-flex rounded-full px-2.5 py-0.5 font-semibold"
+            style={{ backgroundColor: 'var(--viz-rose-bg)', color: 'var(--viz-rose-text)' }}
+          >
+            Blocked
+          </span>
+        </td>
+      </tr>
+      <tr>
+        <td className="px-4 py-3 text-sm text-foreground">
+          <code>onnxruntime-web</code> (INT8)
+        </td>
+        <td className="px-4 py-3 font-semibold" style={{ color: 'var(--viz-rose-text)' }}>
+          3.79 MiB
+        </td>
+        <td className="px-4 py-3 text-foreground">487 ms</td>
+        <td className="px-4 py-3 font-semibold" style={{ color: 'var(--viz-rose-text)' }}>
+          266 MiB RSS
+        </td>
+        <td className="px-4 py-3 text-muted-foreground">55.6 tok/s V8 (7.1× slower)</td>
+        <td className="px-4 py-3">
+          <span
+            className="inline-flex rounded-full px-2.5 py-0.5 font-semibold"
+            style={{ backgroundColor: 'var(--viz-rose-bg)', color: 'var(--viz-rose-text)' }}
+          >
+            Blocked
+          </span>
+        </td>
+      </tr>
+    </tbody>
+  </table>
+</div>
+
+Ahead-of-time compilation flips the unit economics: instead of bundling a runtime, Loopty compiles only the exact kernels in the model into a static `CompiledWasm` module with a pre-planned linear-memory arena.
+
+## Part 1: The kernels are just short Python
+
+The core design rule behind [Loopty](https://xywei.github.io/loopty/zen.html) is separation of concerns. A `@kernel` states *what* to compute in plain Python over typed symbolic domains (`Arr[Fin[...], dtype]`), with no tiling, no SIMD intrinsics, and no hardcoded model dimensions. Every kernel runs natively on NumPy arrays, so you can read it, audit it, and test it like ordinary Python before touching any compiler flag.
+
+TapePulse’s model file defines **zero custom kernels** — every compute primitive is imported verbatim from `loopty.stdlib.ml`. Below is the complete kernel vocabulary of a 6-layer Transformer classifier.
+
+### Linear projection and embedding lookup
+
+Every Q/K/V, attention output, FFN up/down, and pooler projection starts from the same three-line FP32 linear kernel, with no quantization or blocking in sight:
+
+<PythonCodeBlock
+  title="loopty/stdlib/ml.py · linear & embedding_lookup_i8"
+  code={`@kernel
+def linear(
+    x: Arr[Fin[nt], Fin[k], np.float32],
+    w: Arr[Fin[m], Fin[k], np.float32],
+    b: Arr[Fin[m], np.float32],
+    out: Arr[Fin[nt], Fin[m], np.float32],
+):
+    for p, o in out.dom:
+        out[p, o] = b[o] + reduce_sum(x[p, j] * w[o, j] for j in w.dom[o])
+
+@kernel
+def embedding_lookup_i8(
+    token_ids: Arr[Fin[nt], Fin[vocab]],
+    we_q: Arr[Fin[vocab], Fin[d], np.int8],
+    we_scale: Arr[Fin[vocab], np.float32],
+    pos_emb: Arr[Fin[nt], Fin[d], np.float32],
+    tok_type_emb: Arr[Fin[d], np.float32],
+    out: Arr[Fin[nt], Fin[d], np.float32],
+):
+    for p, i in out.dom:
+        out[p, i] = (
+            (np.float32(0.0) + we_q[token_ids[p], i]) * we_scale[token_ids[p]]
+            + pos_emb[p, i]
+            + tok_type_emb[i]
+        )`}
+/>
+
+If you are coming from NumPy, `out.dom` and `w.dom[o]` are the one unfamiliar bit of syntax: `.dom` is an array’s index domain, so `for p, o in out.dom` iterates over all `(row, col)` coordinates of `out`, and `w.dom[o]` is the inner index range (fiber) of row `o` — here `0 .. k - 1`, the columns of `w`. Loopty gets loop bounds from `.dom` rather than `range(w.shape[1])` so the exact same kernel body works unchanged on both dense matrices and ragged/sparse arrays (where row `o` can have its own length), while giving the polyhedral checker (ISL) the bounds needed to prove every access in-bounds. Likewise, `token_ids: Arr[Fin[nt], Fin[vocab]]` declares that the array’s values themselves are bounded indices in `0 .. vocab - 1`, so ISL proves the gather `we_q[token_ids[p], i]` is in-bounds statically.
+
+### LayerNorm, GELU, and row-wise INT8 quantization
+
+Function signatures stay strictly I/O-only. Any temporary array needed inside a kernel (`mu`, `inv_std`, `amax`, `inv_s`) is declared as a body-local annotation and never leaks into the external ABI:
+
+<PythonCodeBlock
+  title="loopty/stdlib/ml.py · layernorm, gelu & quant_row_i8"
+  code={`@kernel
+def layernorm(
+    x: Arr[Fin[nt], Fin[d], np.float32],
+    weight: Arr[Fin[d], np.float32],
+    bias: Arr[Fin[d], np.float32],
+    inv_d: np.float32,
+    eps: np.float32,
+    out: Arr[Fin[nt], Fin[d], np.float32],
+):
+    mu: Arr[Fin[nt], np.float32]        # body-local, not in the ABI
+    inv_std: Arr[Fin[nt], np.float32]
+    for p in out.dom:
+        mu[p] = reduce_sum(x[p, i1] for i1 in x.dom[p]) * inv_d
+        inv_std[p] = np.float32(1.0) / sqrt(
+            reduce_sum((x[p, i2] - mu[p]) * (x[p, i2] - mu[p]) for i2 in x.dom[p])
+            * inv_d + eps
+        )
+        for i3 in out.dom[p]:
+            out[p, i3] = (x[p, i3] - mu[p]) * inv_std[p] * weight[i3] + bias[i3]
+
+@kernel
+def gelu(x: Arr[Fin[nt], Fin[k], np.float32], out: Arr[Fin[nt], Fin[k], np.float32]):
+    for p, j in out.dom:
+        out[p, j] = np.float32(0.5) * x[p, j] * (
+            np.float32(1.0)
+            + tanh(np.float32(0.7978845608) * (x[p, j] + np.float32(0.044715) * x[p, j] ** 3))
+        )
+
+@kernel
+def quant_row_i8(
+    x: Arr[Fin[nt], Fin[k], np.float32],
+    x_q: Arr[Fin[nt], Fin[k], np.int8],
+    x_scale: Arr[Fin[nt], np.float32],
+    x_sum: Arr[Fin[nt], np.int32],
+):
+    amax: Arr[Fin[nt], np.float32]
+    inv_s: Arr[Fin[nt], np.float32]
+    for p in x_scale.dom:
+        amax[p] = np.float32(0.0)
+        for j1 in x.dom[p]:
+            amax[p] = fmax(amax[p], l_abs(x[p, j1]))
+        x_scale[p] = fmax(amax[p] / np.float32(127.0), np.float32(1e-30))
+        inv_s[p] = np.float32(1.0) / x_scale[p]
+        for j2 in x_q.dom[p]:
+            x_q[p, j2] = np.int8(0) + rint(
+                fmin(fmax(x[p, j2] * inv_s[p], np.float32(-127.0)), np.float32(127.0))
+            )
+        x_sum[p] = reduce_sum(np.int32(0) + x_q[p, j3] for j3 in x_q.dom[p])`}
+/>
+
+`residual_layernorm` is the same ten lines with `x + residual` first.
+
+### Multi-head self-attention and classification head
+
+Even multi-head attention stays in textbook three-stage form — scores, numerically stable softmax, and weighted value sum — with zero manual loop fusion or scratchpad shrinking:
+
+<PythonCodeBlock
+  title="loopty/stdlib/ml.py · multi_head_attention"
+  code={`@kernel
+def multi_head_attention(
+    q: Arr[Fin[seq], Fin[nh], Fin[hd], np.float32],
+    k: Arr[Fin[seq], Fin[nh], Fin[hd], np.float32],
+    v: Arr[Fin[seq], Fin[nh], Fin[hd], np.float32],
+    inv_sqrt_d: np.float32,
+    out: Arr[Fin[seq], Fin[nh], Fin[hd], np.float32],
+):
+    scores: Arr[Fin[nh], Fin[seq], Fin[seq], np.float32]
+    m_buf: Arr[Fin[nh], Fin[seq], np.float32]
+    exps: Arr[Fin[nh], Fin[seq], Fin[seq], np.float32]
+    inv_l: Arr[Fin[nh], Fin[seq], np.float32]
+    probs: Arr[Fin[nh], Fin[seq], Fin[seq], np.float32]
+    for h1, i1, j1 in scores.dom:
+        scores[h1, i1, j1] = inv_sqrt_d * reduce_sum(
+            q[i1, h1, e1] * k[j1, h1, e1] for e1 in q.dom[i1, h1]
+        )
+    for h2 in m_buf.dom:
+        for i2 in m_buf.dom[h2]:
+            m_buf[h2, i2] = reduce_max(scores[h2, i2, j2] for j2 in scores.dom[h2, i2])
+            for j3 in exps.dom[h2, i2]:
+                exps[h2, i2, j3] = exp(scores[h2, i2, j3] - m_buf[h2, i2])
+            inv_l[h2, i2] = np.float32(1.0) / reduce_sum(
+                exps[h2, i2, j4] for j4 in exps.dom[h2, i2]
+            )
+            for j5 in probs.dom[h2, i2]:
+                probs[h2, i2, j5] = exps[h2, i2, j5] * inv_l[h2, i2]
+    for h3 in m_buf.dom:
+        for i3 in m_buf.dom[h3]:
+            for e3 in out.dom[i3, h3]:
+                out[i3, h3, e3] = reduce_sum(
+                    probs[h3, i3, j6] * v[j6, h3, e3] for j6 in probs.dom[h3, i3]
+                )`}
+/>
+
+Two more small kernels complete the model: `top_k_compact_rows` (keeps token `0` plus the top $K - 1$ tokens by accumulated attention mass in ascending order) and `pooler_tanh_classifier` (`tanh` + 3-class linear head + softmax). Written plainly like this, the model is easy to read and verify bit-for-bit against PyTorch. Compiled naively in FP32, however, it would need ~91 MiB of weights and blow past the 10 ms Free Plan budget.
+
+## Part 2: Step-by-step transforms to 11.5 KiB and `<= 10 ms`
+
+Everything that makes TapePulse fast and compact lives in the **transform layer** (`Schedule` for individual kernels, `Pipeline` for the 6-layer graph). ISL checks every step before emitting a single byte of WebAssembly.
+
+<Figure
+  caption="Figure 2. Compounding impact of Loopty’s six checked transforms. The math kernels remain plain FP32 Python while weights drop from ~91 MiB to 21.81 MiB, scratch drops 64% to 736 KiB, and the compiled Wasm binary shrinks to 11.49 KiB gzipped."
+>
+  <TransformPipelineSvg />
+</Figure>
+
+### Transform 1 — Loop fusion and ISL storage contraction on attention
+
+As written above, `multi_head_attention` declares three 3D temporaries of shape `[nh, seq, seq]` (`scores`, `exps`, `probs`). Rather than rewriting the kernel by hand into a single tangled loop, we apply a checked schedule:
+
+<PythonCodeBlock
+  title="loopty/stdlib/ml.py · schedule_mha"
+  label="Schedule Transform"
+  code={`mha_sched = (
+    Schedule(ml.multi_head_attention, target="wasm")
+    .fuse(knl.i1, knl.i2, knl.i3)
+    .contract(knl.scores)
+    .contract(knl.m_buf)
+    .contract(knl.exps)
+    .contract(knl.inv_l)
+    .contract(knl.probs)
+    .vectorize(knl.e3)
+)`}
+/>
+
+<TransformPayoff eyebrow="Payoff" summary="Up to 336× less attention scratch + L1 residency">
+  Fusing query loops `(i1, i2, i3)` makes each row `(h, i)` live only inside one iteration. ISL proves each 3D `[nh, seq, seq]` array safely contracts to a single 1D `[seq]` vector reused across heads and rows, while `m_buf` and `inv_l` collapse to scalar registers — cutting attention scratch by $n_h \times T$ (up to **336×** at 12 heads, 28 tokens) and vectorizing `e3` across `v128` lanes.
+</TransformPayoff>
+
+### Transform 2 — Checked `W7A8` quantization onto Relaxed SIMD (`0x113`)
+
+Matrix multiplications dominate both model size and latency. Standard `Q4_0` shrinks weights, but unpacking 4-bit nibbles inside inner loops burns instructions in single-threaded Wasm. Full signed 8-bit weights cannot use WebAssembly Relaxed SIMD’s fastest integer dot product directly: opcode `0x113` (`i32x4.relaxed_dot_i8x16_i7x16_add_s`, lowering to `VPDPBUSD` on x86-64 and `SDOT` on ARM64) requires the second operand to sit in unsigned $[0, 127]$.
+
+<Figure
+  caption="Figure 3. Shifted 7-bit weights w_u7 = w_s7 + 64 feed directly into Wasm Relaxed SIMD opcode 0x113 in a spill-free 4×2 register tile, with the exact −64·x_sum offset hoisted out of the K-loop."
+>
+  <W7A8LaneSvg />
+</Figure>
+
+Quantizing weights symmetrically to signed 7 bits $w_{s7} \in [-64, 63]$ and storing them shifted as unsigned bytes $w_{u7} = w_{s7} + 64 \in [0, 127]$ unlocks `0x113` with an exact algebraic identity:
+
+$$
+\sum_{k=0}^{K-1} x_q[k]\, w_{s7}[k] = \sum_{k=0}^{K-1} x_q[k]\,(w_{u7}[k] - 64) = \underbrace{\sum_{k=0}^{K-1} x_q[k]\,w_{u7}[k]}_{\texttt{0x113}\text{ dot-add}} \;-\; 64 \sum_{k=0}^{K-1} x_q[k]
+$$
+
+Here $x_q \in [-127, 127]^K$ is the dynamically quantized activation row. Because $\sum_k x_q[k]$ depends only on the activation row, `quant_row_i8` computes it once per row and hoists $-64 \cdot x_{\text{sum}}$ completely out of the inner $K$-loop. In Loopty, this entire lowering is a single checked transform on the three-line FP32 `linear` kernel:
+
+<PythonCodeBlock
+  title="model/finbert_loopty.py · checked W7A8 lowering"
+  label="Quantize Transform"
+  showLineNumbers={false}
+  code={`lin_q = Schedule(ml.linear, target="wasm").quantize("w", "W7A8", k_tile=16)`}
+/>
+
+<TransformPayoff eyebrow="Payoff" summary="91 MiB → 21.81 MiB weights & 2.4–2.9× faster than Q4_0">
+  Loopty proves the `[M/4, K/16, 4, 16]` 64-byte-cache-line weight tiling is bijective, enforces a default-deny ISL domain contract so masked or non-dense kernels can never be mis-lowered, and emits a spill-free `4×2` register-tiled `0x113` microkernel. All 22.7M parameters fit under Cloudflare’s free `25 MiB` Static Assets per-file cap with zero R2 cost.
+</TransformPayoff>
+
+<Curious title="For the curious: why not Q4_0 or signed W8A8 on Wasm?">
+  WebAssembly SIMD128 has `i32x4.dot_i16x8_s`, which processes 8 multiply-adds per instruction after widening bytes to 16-bit lanes (extra `i16x8.extend_*` ops on every load). Relaxed SIMD opcode `0x113` (`i32x4.relaxed_dot_i8x16_i7x16_add_s`) doubles throughput to 16 byte multiply-adds per instruction with zero widening — matching native `VPDPBUSD` / `SDOT` — as long as the second vector lies in `[0, 127]`. Shifting symmetric 7-bit weights by `+64` satisfies that hardware contract exactly while costing only one precomputed row sum per activation row.
+</Curious>
+
+### Transform 3 — Zero-copy tensor views, stage fusion, and Padé-GELU
+
+All 6 layers are wired into one `Pipeline` using zero-copy views (`IndexView` for per-layer weight slices, `ReshapeView` to reinterpret `[T, 384]` as `[T, 12, 32]` or `[T, 96, 4]`, and `SubView` for dynamic sequence prefixes). Adjacent normalization/activation and quantization stages are then fused declaratively:
+
+<PythonCodeBlock
+  title="model/finbert_loopty.py · epilogue fusion"
+  label="Pipeline Transform"
+  code={`fused = (
+    pipe.fuse_stages(["emb", "emb_ln", "emb_q"], name="emb_ln_q", keep_intermediates=True)
+        .fuse_stages(["pre_rln1", "pre_qrln1"], name="pre_rln1_q", keep_intermediates=True)
+        .fuse_stages(["pre_gelu", "pre_qffn"], name="pre_gelu_q")
+        .fuse_stages(["pre_rln2", "pre_qrln2"], name="pre_rln2_q", keep_intermediates=True)
+        .fuse_stages(["post_rln1", "post_qrln1"], name="post_rln1_q", keep_intermediates=True)
+        .fuse_stages(["post_gelu", "post_qffn"], name="post_gelu_q")
+        .fuse_stages(["post_rln2", "post_qrln2"], name="post_rln2_q", keep_intermediates=True)
+)`}
+/>
+
+<TransformPayoff eyebrow="Payoff" summary="Single-pass SIMD128 epilogues + 103 relaxed_madd ops">
+  Instead of materializing an FP32 `[T, 1536]` GELU tensor only to re-read it for INT8 quantization, Loopty fuses both loops into a single SIMD128 narrowing pass checked by ISL. Under `fast_math=True`, GELU’s `tanh` lowers to a vectorized `v128` Padé rational approximation (`103` `f32x4.relaxed_madd` ops in the binary), eliminating scalar `libm` calls.
+</TransformPayoff>
+
+### Transform 4 — Exact ISL backward demand slicing (`[CLS]` row 0)
+
+A BERT sequence classifier reads only token `0` (`[CLS]`) out of the final encoder layer, yet a naive 6-layer loop computes all $K$ rows through Layer 5’s attention output, residual LayerNorm, and 1536-wide FFN. Instead of writing a special-case `cls_only_mha` kernel, we state the output slice demand on the pipeline:
+
+<PythonCodeBlock
+  title="model/finbert_loopty.py · backward demand slicing"
+  label="ISL Slicing"
+  showLineNumbers={false}
+  code={`pruned, report = fused.prune_dead_slices({"probs": {0: (0, N_CLASSES)}})`}
+/>
+
+<TransformPayoff eyebrow="Payoff" summary="Exact −14.09% FLOP cut with bit-identical output">
+  Loopty propagates the demand backward through the polyhedral access maps and automatically peels Layer 5 — narrowing `Q`, attention, `O`, LayerNorm, FFN, and Pooler to row `0` while proving full-sequence `K` and `V` remain live — and peels Layer 2 to elide the dead pre-compaction quantization pass. Zero duplicated model code.
+</TransformPayoff>
+
+### Transform 5 — 6-layer distillation and mid-network token compaction
+
+Two model-level choices complement the compiler transforms:
+
+- **6-layer KL distillation**: Distilling a 6-layer `MiniLM-L6` student ($d = 384$, $d_{\text{ff}} = 1536$, 12 heads) from the 12-layer FinBERT teacher on a zero-leakage 70/10/20 Financial PhraseBank split reaches **86.44%** held-out accuracy (**85.09%** Macro-F1, **92.48%** teacher agreement vs. the teacher’s 88.12% / 86.29%).
+- **Attention-guided token compaction (`L2 → 14`)**: Financial headlines typically run 18–28 WordPiece tokens. Accumulating attention mass across Layers 0–2 and running `top_k_compact_rows` to keep `[CLS]` plus the top 13 tokens halves Layers 3–4 compute while holding **15/15 (100%)** canonical and **19/20 (95%)** long real-headline label parity against the FP32 student.
+
+### Transform 6 — Static liveness-colored arena and layer-loop deduplication
+
+Finally, one call compiles the verified, fused, sliced pipeline into a freestanding WebAssembly binary and its JSON memory layout manifest:
+
+<PythonCodeBlock
+  title="model/finbert_loopty.py · freestanding Wasm compilation"
+  label="AOT Codegen"
+  code={`mod = pruned.compile_wasm(
+    entry_name="classify_finbert_w7",
+    simd128=True,
+    relaxed_simd=True,
+    fast_math=True,
+    weight_table_arg=True,
+    deduplicate_layers=True,
+)`}
+/>
+
+<TransformPayoff eyebrow="Payoff" summary="11.49 KiB gz Wasm · −64% scratch RAM · 711 ISL obligations">
+  Exact buffer liveness coloring packs intermediate activations into one 16-byte-aligned static arena (**736 KiB scratch vs. 2,057 KiB naive, −64%**; **22.69 MiB** total linear memory). `deduplicate_layers=True` emits one compiled copy of each shared layer kernel driven by compact loops, producing a `43.78 KiB` raw / **11.49 KiB gzipped** Wasm module with `1,447` SIMD128 instructions (`16` `0x113` relaxed dots + `103` `f32x4.relaxed_madd`) and **711** statically discharged ISL obligations (`0` refuted). The Worker JS loads those byte offsets once and calls `classify_finbert_w7` in two lines.
+</TransformPayoff>
+
+## Live Cloudflare Workers Free Plan telemetry
+
+Streaming official `wrangler tail --format json` telemetry against the live Worker confirms every endpoint sits inside the 10 ms Free Plan CPU budget.
+
+<Figure
+  caption="Figure 4. Warm-isolate server-side cpuTime captured from wrangler tail on tape-pulse.cf-worker-bench.workers.dev. Every request returned 200 ok with zero D1 writes on POST /api/score."
+>
+  <LiveTelemetrySvg />
+</Figure>
+
+<div className="my-6 overflow-x-auto rounded-xl border bg-card shadow-[var(--shadow-card)]">
+  <table className="!my-0 !table w-full border-collapse text-left text-sm">
+    <thead>
+      <tr className="bg-secondary/50 text-foreground">
+        <th className="px-4 py-3 font-semibold">Endpoint / Trigger</th>
+        <th className="px-4 py-3 font-semibold">Status</th>
+        <th className="px-4 py-3 font-semibold"><code>cpuTime</code></th>
+        <th className="px-4 py-3 font-semibold">Notes</th>
+      </tr>
+    </thead>
+    <tbody className="divide-y text-xs tabular-nums">
+      <tr>
+        <td className="px-4 py-3 font-mono text-foreground">GET /</td>
+        <td className="px-4 py-3">
+          <span
+            className="rounded-full px-2.5 py-0.5 font-semibold"
+            style={{ backgroundColor: 'var(--viz-green-bg)', color: 'var(--viz-green-text)' }}
+          >
+            200 ok
+          </span>
+        </td>
+        <td className="px-4 py-3 font-semibold" style={{ color: 'var(--viz-green-text)' }}>
+          0 ms
+        </td>
+        <td className="px-4 py-3 text-muted-foreground">Editorial dashboard HTML (22.8 KiB)</td>
+      </tr>
+      <tr>
+        <td className="px-4 py-3 font-mono text-foreground">GET /api/headlines</td>
+        <td className="px-4 py-3">
+          <span
+            className="rounded-full px-2.5 py-0.5 font-semibold"
+            style={{ backgroundColor: 'var(--viz-green-bg)', color: 'var(--viz-green-text)' }}
+          >
+            200 ok
+          </span>
+        </td>
+        <td className="px-4 py-3 font-semibold" style={{ color: 'var(--viz-teal-text)' }}>
+          2–6 ms
+        </td>
+        <td className="px-4 py-3 text-muted-foreground">D1 read of scored feed + aggregate stats</td>
+      </tr>
+      <tr>
+        <td className="px-4 py-3 font-mono text-foreground">POST /api/score (T=19 → 14)</td>
+        <td className="px-4 py-3">
+          <span
+            className="rounded-full px-2.5 py-0.5 font-semibold"
+            style={{ backgroundColor: 'var(--viz-green-bg)', color: 'var(--viz-green-text)' }}
+          >
+            200 ok
+          </span>
+        </td>
+        <td className="px-4 py-3 font-semibold" style={{ color: 'var(--viz-blue-text)' }}>
+          6 ms
+        </td>
+        <td className="px-4 py-3 text-muted-foreground"><code>negative (-68)</code> · 0 D1 writes</td>
+      </tr>
+      <tr>
+        <td className="px-4 py-3 font-mono text-foreground">POST /api/score (T=21 → 14)</td>
+        <td className="px-4 py-3">
+          <span
+            className="rounded-full px-2.5 py-0.5 font-semibold"
+            style={{ backgroundColor: 'var(--viz-green-bg)', color: 'var(--viz-green-text)' }}
+          >
+            200 ok
+          </span>
+        </td>
+        <td className="px-4 py-3 font-semibold" style={{ color: 'var(--viz-blue-text)' }}>
+          7 ms
+        </td>
+        <td className="px-4 py-3 text-muted-foreground"><code>positive (+52)</code> · 0 D1 writes</td>
+      </tr>
+      <tr>
+        <td className="px-4 py-3 font-mono text-foreground">POST /api/score (T=22 → 14)</td>
+        <td className="px-4 py-3">
+          <span
+            className="rounded-full px-2.5 py-0.5 font-semibold"
+            style={{ backgroundColor: 'var(--viz-green-bg)', color: 'var(--viz-green-text)' }}
+          >
+            200 ok
+          </span>
+        </td>
+        <td className="px-4 py-3 font-semibold" style={{ color: 'var(--viz-violet-text)' }}>
+          9 ms
+        </td>
+        <td className="px-4 py-3 text-muted-foreground"><code>negative (-58)</code> · 0 D1 writes</td>
+      </tr>
+      <tr>
+        <td className="px-4 py-3 font-mono text-foreground">POST /api/score (T=25 → 14)</td>
+        <td className="px-4 py-3">
+          <span
+            className="rounded-full px-2.5 py-0.5 font-semibold"
+            style={{ backgroundColor: 'var(--viz-green-bg)', color: 'var(--viz-green-text)' }}
+          >
+            200 ok
+          </span>
+        </td>
+        <td className="px-4 py-3 font-semibold" style={{ color: 'var(--viz-amber-text)' }}>
+          10 ms
+        </td>
+        <td className="px-4 py-3 text-muted-foreground"><code>negative (-63)</code> · 0 D1 writes</td>
+      </tr>
+      <tr style={{ backgroundColor: 'var(--viz-teal-bg)' }}>
+        <td className="px-4 py-3 font-mono font-semibold text-foreground">Cron (* * * * *)</td>
+        <td className="px-4 py-3">
+          <span
+            className="rounded-full px-2.5 py-0.5 font-semibold"
+            style={{ backgroundColor: 'var(--viz-green-bg)', color: 'var(--viz-green-text)' }}
+          >
+            ok
+          </span>
+        </td>
+        <td className="px-4 py-3 font-semibold" style={{ color: 'var(--viz-teal-text)' }}>
+          3 ms
+        </td>
+        <td className="px-4 py-3 text-foreground">
+          RSS ingest + 1 headline scored/min (1.4% of D1 write cap)
+        </td>
+      </tr>
+    </tbody>
+  </table>
+</div>
+
+## Trade-offs and how it was built
+
+None of this breaks physics. The 10 ms Free Plan CPU budget is comfortable for single headlines ($T \le 28$ with `L2 → 14` pruning) and 1-per-minute background scoring, while long multi-paragraph documents or batched throughput still belong on paid Workers or GPUs. What surprised us was how clean the boundary stays once the compiler owns the machine details: write readable 10-line Python math, test it on NumPy, and let checked polyhedral transforms handle contraction, 7-bit Relaxed SIMD quantization, stage fusion, dead-slice pruning, and static arena packing.
+
+One last note on how this was built: these kernels and transform chains were not manually written and hand-tuned by brute force. They were produced with an AI agent exploring Loopty’s checked transform space via evolutionary search against measured latencies and rooflines. Because Loopty discharges polyhedral legality obligations statically with ISL and keeps plain Python/NumPy as the exact reference oracle, the search can iterate aggressively on schedules, fusion, and quantization without risking silent miscompilations.
+
+- **Live demo (Cloudflare Workers Free Plan)**: [tape-pulse.cf-worker-bench.workers.dev](https://tape-pulse.cf-worker-bench.workers.dev)
+- **TapePulse source, weights, and one-command deploy (MIT)**: [github.com/xywei/tape-pulse](https://github.com/xywei/tape-pulse)
+- **Step-by-step runnable walkthrough**: [Loopty Step 7 — Compiling a transformer classifier to WebAssembly](https://xywei.github.io/loopty/step-7.html)
+- **Compiler & idioms**: [github.com/xywei/loopty](https://github.com/xywei/loopty) · [The Zen of Loopty](https://xywei.github.io/loopty/zen.html)
+
+## Credits
+
+Built on [FinBERT](https://arxiv.org/abs/1908.10063) (Dogu Araci / [ProsusAI](https://github.com/ProsusAI/finBERT)), [MiniLM](https://arxiv.org/abs/2002.10957) (Wang et al., Microsoft Research), the [`9mark9/finbert-minilm-sentiment`](https://huggingface.co/9mark9/finbert-minilm-sentiment) teacher checkpoint, and the [Financial PhraseBank](https://arxiv.org/abs/1307.5336) dataset (Malo et al., 2014).

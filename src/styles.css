@@ -36,6 +36,41 @@
     --ring: 0.24 0.06 255;
     --radius: 0.75rem;
     --shadow-card: 0 1px 2px oklch(0.19 0.035 255 / 0.08);
+    /* Editorial data-viz & syntax palette (WCAG AAA contrast on light card paper) */
+    --viz-ink: #111c2d;
+    --viz-muted: #4b5a70;
+    --viz-grid: #d3dbe6;
+    --viz-arrow: #64748b;
+    --viz-teal: #0f766e;
+    --viz-teal-text: #0c5953;
+    --viz-teal-bg: rgba(15, 118, 110, 0.1);
+    --viz-blue: #1d4ed8;
+    --viz-blue-text: #1e3a8a;
+    --viz-blue-bg: rgba(29, 78, 216, 0.09);
+    --viz-violet: #6d28d9;
+    --viz-violet-text: #5b21b6;
+    --viz-violet-bg: rgba(109, 40, 217, 0.09);
+    --viz-amber: #c98824;
+    --viz-amber-text: #7c4a08;
+    --viz-amber-bg: rgba(218, 158, 63, 0.14);
+    --viz-green: #047857;
+    --viz-green-text: #065f46;
+    --viz-green-bg: rgba(4, 120, 87, 0.11);
+    --viz-rose: #be123c;
+    --viz-rose-text: #9f1239;
+    --viz-rose-bg: rgba(190, 18, 60, 0.1);
+    --viz-slate: #64748b;
+    --viz-on-accent: #f9f6ee;
+    --viz-pill-bg: rgba(255, 255, 255, 0.78);
+    --syn-plain: #162235;
+    --syn-comment: #627187;
+    --syn-string: #0f6a46;
+    --syn-decorator: #8c5206;
+    --syn-keyword: #9f1239;
+    --syn-type: #0c5f73;
+    --syn-builtin: #1d4ed8;
+    --syn-number: #a1430c;
+    --syn-operator: #4b5a70;
   }
 
   @media (prefers-color-scheme: dark) {
@@ -57,6 +92,41 @@
       --input: 0.29 0.03 255;
       --ring: 0.96 0.01 255;
       --shadow-card: 0 1px 2px oklch(0.05 0.015 255 / 0.24);
+      /* Editorial data-viz & syntax palette (WCAG AAA contrast on dark night card) */
+      --viz-ink: #eef3fa;
+      --viz-muted: #a6b4c8;
+      --viz-grid: #2d3a4f;
+      --viz-arrow: #8da0b8;
+      --viz-teal: #2dd4bf;
+      --viz-teal-text: #5eead4;
+      --viz-teal-bg: rgba(45, 212, 191, 0.14);
+      --viz-blue: #60a5fa;
+      --viz-blue-text: #93c5fd;
+      --viz-blue-bg: rgba(96, 165, 250, 0.14);
+      --viz-violet: #a78bfa;
+      --viz-violet-text: #c4b5fd;
+      --viz-violet-bg: rgba(167, 139, 250, 0.14);
+      --viz-amber: #eab354;
+      --viz-amber-text: #f7d488;
+      --viz-amber-bg: rgba(234, 179, 84, 0.16);
+      --viz-green: #34d399;
+      --viz-green-text: #6ee7b7;
+      --viz-green-bg: rgba(52, 211, 153, 0.15);
+      --viz-rose: #fb7185;
+      --viz-rose-text: #fda4af;
+      --viz-rose-bg: rgba(251, 113, 133, 0.15);
+      --viz-slate: #94a3b8;
+      --viz-on-accent: #091423;
+      --viz-pill-bg: rgba(9, 17, 30, 0.58);
+      --syn-plain: #e8eef7;
+      --syn-comment: #8a9bb3;
+      --syn-string: #6ee7b7;
+      --syn-decorator: #f7d488;
+      --syn-keyword: #fda4af;
+      --syn-type: #67e8f9;
+      --syn-builtin: #93c5fd;
+      --syn-number: #fdba74;
+      --syn-operator: #a6b4c8;
     }
   }
 
