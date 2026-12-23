@@ -1,0 +1,242 @@
+import separation from './cahn-hilliard-wetting/separation.png'
+import droplets from './cahn-hilliard-wetting/droplets.png'
+import conditioning from './cahn-hilliard-wetting/conditioning.png'
+import split from './cahn-hilliard-wetting/split.png'
+
+export const meta = {
+  slug: 'cahn-hilliard-wetting',
+  title: 'Oil, vinegar, and a wall that picks a side',
+  date: '2026-12-22',
+  description:
+    'Two liquids separate in a jar, and the wall decides which one touches it. A way to simulate that without the usual loss of accuracy as the grid gets finer.',
+  tags: ['papers', 'integral-equations', 'fluids'],
+  series: 'papers-explained',
+  seriesPart: 2,
+  paper: 'https://doi.org/10.1016/j.jcp.2020.109521',
+  social: {
+    headline: 'Shake the jar. The wall picks a side.',
+    subhead: 'How to simulate two liquids that separate, without a grid that gets less accurate as it gets finer.',
+    art: 'src/posts/cahn-hilliard-wetting/share-art.png',
+  },
+  aiDisclosure:
+    'Claude, an AI assistant, drafted this post from the public arXiv version of the paper. It also wrote the code for the figures. That code runs two small simulations of its own, and it plots the condition numbers from the paper. I checked the science against the paper and edited the text.',
+}
+
+## The hook
+
+Shake a jar of oil and vinegar.
+For a moment you have one cloudy liquid.
+Then small drops appear, they merge into bigger drops, and soon you have two layers again.
+
+Now look at the edge of the liquid, where it touches the glass.
+Water climbs a clean glass wall a little, so its surface curves up at the edge.
+On a waxy or oily surface, water does the opposite and pulls back into beads.
+The wall has a preference. It "picks a side".
+
+This post is about a way to simulate both effects together: two liquids that separate, inside a container whose walls prefer one of them.
+It is part 2 of [Papers, explained](/posts/papers-explained), a series that explains research in plain language, starting with my own.
+
+## The question
+
+We want to compute how a mixture of two liquids changes with time, inside a container of any shape, when the wall prefers one liquid.
+
+## The model
+
+First we need a way to describe the mixture.
+Give every point $\mathbf{x}$ in the container a number $\phi(\mathbf{x})$.
+The value $\phi = +1$ means "pure liquid A", and $\phi = -1$ means "pure liquid B".
+Values in between mean a mix.
+This is a **phase field**: one smooth function that describes both liquids and the thin layer between them.
+
+A mixture tries to lower its **energy**, the same way a ball rolls downhill.
+Cahn and Hilliard wrote down a simple energy for this in 1958:
+
+$$
+E[\phi] = \int_\Omega \frac{\varepsilon}{2}\,|\nabla \phi|^2 + \frac{(\phi^2 - 1)^2}{4\varepsilon}\, d\mathbf{x}
+$$
+
+The second term is smallest when $\phi$ is exactly $+1$ or $-1$, so it pushes every point to choose a liquid.
+The first term charges a price for sharp changes, so it keeps the boundary between the liquids smooth and short.
+The small number $\varepsilon$ sets the thickness of that boundary layer.
+
+The **Cahn–Hilliard equation** says how $\phi$ moves to lower this energy, while the total amount of each liquid stays the same.
+The figure below is a simulation of it.
+
+<Figure
+  src={separation}
+  alt="Four square panels. First: a fine maze of amber and dark stripes. Second and third: the maze gets coarser. Fourth: one large amber region and one dark region. A thin dark film lines the walls in every panel."
+  caption="A 50/50 mixture separates in a square box. Time runs left to right, and each panel is about ten times later than the one before. The walls prefer the dark liquid, so a thin dark film lines them from the start."
+/>
+
+To add the wall, the paper adds a second energy that lives only on the wall.
+It sets the **contact angle**, the angle at which the boundary between the liquids meets the wall.
+This angle is also called Young's angle, after Thomas Young, who described it in 1805.
+
+<Figure
+  src={droplets}
+  alt="Three panels, each with an amber droplet on a light floor line. Left: a nearly round droplet that barely touches the floor. Middle: a half-disk. Right: a wide, flat cap."
+  caption="The same amber droplet on three walls. From left to right, the wall sets a contact angle of 135°, 90° and 45°. In each case the simulated shape matches a circular cap with that angle to within 3%."
+/>
+
+A wall that the droplet likes gives a small angle, so the droplet spreads out.
+A wall that the droplet dislikes gives a large angle, so the droplet beads up.
+
+<Curious title="For the curious: the full equation">
+The Cahn–Hilliard equation is a pair of equations.
+The **chemical potential** $\mu$ measures how much the energy changes if you add a little liquid A at a point:
+
+$$
+\frac{\partial \phi}{\partial t} = \Delta \mu, \qquad \mu = -\varepsilon \Delta \phi + \frac{\phi^3 - \phi}{\varepsilon}
+$$
+
+Here $\Delta$ is the Laplacian, the sum of second derivatives.
+Liquid moves from high $\mu$ to low $\mu$, which is why the total amount of each liquid stays the same.
+
+The wall energy is $\int_{\partial\Omega} \gamma(\phi)\, ds$, with $\gamma(\phi) = \frac{\sqrt{2}}{3}\cos\theta_Y \sin\left(\frac{\pi}{2}\phi\right)$.
+It gives two rules on the wall.
+The first rule moves $\phi$ on the wall toward the contact angle $\theta_Y$.
+The second rule, $\partial_n \mu = 0$, says that no liquid flows through the wall.
+</Curious>
+
+## Why it's hard
+
+The computer must advance the mixture in small time steps.
+The paper uses a standard time step called **convex splitting**, which keeps the energy going down even for large steps.
+Each step then needs the solution of one linear equation for the new $\phi$:
+
+$$
+\left(\Delta^2 - b\,\Delta + c\right)\phi^{\text{new}} = \text{(terms that depend on the old } \phi)
+$$
+
+Here $b$ and $c$ are fixed numbers that depend on $\varepsilon$ and the step size.
+The symbol $\Delta^2$ means "take the Laplacian twice", so the equation has fourth derivatives.
+
+The usual tools for this are finite differences and finite elements.
+They cover the container with a mesh of small cells and turn the equation into a big linear system, one unknown per mesh point.
+For a fourth-order equation, this system is badly **conditioned**.
+
+The **condition number** of a linear system tells you how much it can magnify small errors.
+A condition number of $10^5$ means that you can lose about five digits of accuracy.
+For a fourth-order equation, the condition number grows very fast as the mesh gets finer.
+So a finer mesh, which should give a better answer, also gives a system that is harder to solve accurately.
+Iterative solvers also need more steps on such a system.
+
+<Figure
+  src={conditioning}
+  alt="A line chart with a logarithmic scale. The dark finite element line rises from about ten thousand to about one hundred thousand as the mesh gets finer. The amber integral equation line stays flat at about one thousand."
+  caption="Condition number of the linear system in each time step, as the mesh gets finer. Numbers from Tables 6 and 7 of the paper, for a disk-shaped container."
+/>
+
+The chart shows the problem.
+For a simple finite element method, the condition number grows from about 10,000 to about 110,000 as the mesh gets finer.
+For the method in this paper, it stays at about 990.
+
+## The key idea
+
+The key idea is to split each answer into two parts:
+
+1. an answer that ignores the wall, and
+2. a correction that lives only on the wall.
+
+The first part is easy because, without a wall, we have a formula.
+The second part is cheap because it only needs unknowns on the wall, not inside the whole container.
+
+<Figure
+  src={split}
+  alt="Three panels joined by a plus sign and an equals sign. Left: a square with two glowing bumps and a circle drawn on it. Middle: a disk with a smooth, mostly dark pattern that is bright near one edge. Right: a disk with the two bumps, whose contour lines meet the edge at right angles."
+  caption="The split on a simpler cousin of the paper's equation, in a disk. Left: the answer without a wall, computed over a whole square. Middle: the wall correction. Right: their sum, which obeys the wall rule. Here the rule is that nothing flows through the wall, so the contour lines meet the wall at right angles."
+/>
+
+### Part 1: the answer without a wall
+
+Imagine a single small "poke" at one point, with no wall anywhere.
+The equation's response to that poke has a known formula, called the **Green's function**.
+For the operator in this paper, it is built from a special function called the modified Bessel function $K_0$.
+
+The equation is linear, so the response to many pokes is the sum of the responses to each poke.
+The terms from the old time step act as a spread of pokes over the whole region.
+So the answer without a wall is a big sum, or integral, of Green's functions.
+This integral is called a **volume potential**.
+
+The integral covers a square box around the container.
+On a box, a method called the **fast multipole method** computes this sum for every point in about $N$ steps, not $N^2$, where $N$ is the number of points.
+
+<Curious title="For the curious: where the Bessel functions come from">
+The operator $\Delta^2 - b\Delta + c$ factors into two simpler operators:
+
+$$
+\Delta^2 - b\,\Delta + c = \left(\Delta - \lambda_1^2\right)\left(\Delta - \lambda_2^2\right)
+$$
+
+Here $\lambda_1^2$ and $\lambda_2^2$ are the two roots of $x^2 - bx + c = 0$.
+Each factor $\Delta - \lambda^2$ is a "screened" Poisson operator.
+In two dimensions, its Green's function is $-\frac{1}{2\pi} K_0(\lambda r)$, where $r$ is the distance to the poke.
+The paper combines the two:
+
+$$
+G_0(r) = -\frac{1}{2\pi}\,\frac{K_0(\lambda_1 r) - K_0(\lambda_2 r)}{\lambda_1^2 - \lambda_2^2}
+$$
+
+One more trick avoids numerical derivatives of the old $\phi$.
+The paper moves those derivatives onto the Green's functions, where they can be done exactly.
+</Curious>
+
+### Part 2: the correction on the wall
+
+The answer without a wall does not follow the wall rules.
+To fix it, we place extra "pokes" on the wall only.
+The strength of the pokes at each wall point is an unknown function, called a **density**.
+
+Pokes on the wall still solve the equation everywhere inside the container, because no poke sits inside it.
+So the sum of the two parts solves the equation inside, for any choice of density.
+We only need to choose the density so that the sum obeys the two wall rules.
+
+That condition becomes an **integral equation** for the density.
+It has a special form, called **second kind**:
+
+$$
+\text{density} + \text{(a smoothing integral of the density)} = \text{known data on the wall}
+$$
+
+The smoothing integral mixes the values of the density along the wall, and it smooths out any wiggles in it.
+Because the density also appears on its own, no fine detail can disappear without a trace.
+That is why the condition number stays bounded however fine the discretization is.
+In the simpler cousin in the figure above, the condition number is 1.2 with 3,000 points on the wall.
+
+A second gain is the size of the system.
+The unknowns live only on the wall, a curve, not on the whole area inside it.
+If you make the mesh twice as fine, a finite element method has about four times as many unknowns.
+This method has only about twice as many.
+In the paper's test, the finest finite element mesh had 2,626 unknowns, and the integral equation method had 720.
+
+### Two more pieces
+
+A real container is not a square box, but the fast volume method needs one.
+So the paper extends $\phi$ smoothly to the part of the box outside the container.
+It finds the extension by solving a second, separate problem outside the container.
+
+The integrals on the wall are hard to compute near the wall itself, because the Green's function has a spike at the poke.
+The paper uses **quadrature by expansion (QBX)** for this.
+QBX computes the integral at a safe distance from the wall, and then uses a Taylor-style series to carry the value back to the wall.
+
+With all the pieces, the work per time step grows only in proportion to the number of unknowns.
+
+## What it can and cannot do yet
+
+The paper tests the method on a disk, an ellipse, a rounded square and a rounded L shape.
+In one test, a symmetric pattern in a disk coarsens over about 1,500 large time steps and reaches a final rest state.
+The solution stays symmetric the whole way, although the two meshes, one for the box and one for the wall, are not aligned with each other.
+
+The paper also says clearly what is not solved.
+When the boundary layer between the liquids is very thin, the solution can form a sharp layer along the wall.
+The smooth extension outside the container can then grow very large, and the accuracy drops.
+For long runs, the paper uses a simpler approximation that keeps the total amount of each liquid exactly the same.
+It also uses a first-order time step, so the time error goes down only in proportion to the step size.
+The paper names better time steps and better handling of boundary layers as future work.
+
+## Go further
+
+- The paper on arXiv, free to read: [An integral equation method for the Cahn–Hilliard equation in the wetting problem](https://arxiv.org/abs/1904.07357).
+- The journal version: [Journal of Computational Physics, 2020](https://doi.org/10.1016/j.jcp.2020.109521).
+- My open-source code for volume potentials with the fast multipole method: [volumential](https://github.com/xywei/volumential).
+- The code for the figures in this post: [make_figures.py](https://github.com/xywei/shuhari.me/blob/main/src/posts/cahn-hilliard-wetting/make_figures.py).
